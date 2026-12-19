@@ -14,12 +14,22 @@ python app.py
 
 Or double-click `PDF Converter.pyw` to open it without a console window.
 
+### macOS
+
+Install Python 3 (with Tk support), then from this folder run:
+
+```
+python3 -m pip install -r requirements.txt
+```
+
+Double-click `Run on Mac.command` to start the app. The launcher opens Terminal while the app runs; you can also use `python3 app.py` from Terminal. On macOS, **⌘O** adds files, **⌘A** selects all, and **⌘↑ / ⌘↓** moves selected images. Double-clicked files and completed output open in their default macOS apps.
+
 ## Using it
 
-- Add files with **Add files…** (Ctrl+O), or drag files and folders onto the window. PDFs go to the *PDF → Images* tab, and images go to *Images → PDF*.
+- Add files with **Add files…** (Ctrl+O on Windows/Linux, ⌘O on macOS), or drag files and folders onto the window. PDFs go to the *PDF → Images* tab, and images go to *Images → PDF*.
 - Switch between **List** and **Preview** (thumbnails) with the buttons at the top right.
-- Select files with click, Ctrl+click and Shift+click. Ctrl+A selects everything.
-- Reorder by dragging, with **Move up / Move down** (Ctrl+↑ / Ctrl+↓), or with **Sort A–Z**. PDF pages follow the list order.
+- Select files with click, the platform's modifier-click (Ctrl on Windows/Linux, ⌘ on macOS), and Shift+click. Ctrl+A / ⌘A selects everything.
+- Reorder by dragging, with **Move up / Move down** (Ctrl+↑ / Ctrl+↓ on Windows/Linux, ⌘↑ / ⌘↓ on macOS), or with **Sort A–Z**. PDF pages follow the list order.
 - **Include: Selected only** converts just the files you selected.
 - Delete removes the selected files from the list. Double-click opens a file.
 - Existing files are never overwritten. New files get a ` (2)` suffix instead.

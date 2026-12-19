@@ -2,6 +2,8 @@
 import base64
 import io
 import os
+import platform
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -21,6 +23,34 @@ ACCENT, SEL_BG = "#2f6fdf", "#dce8fb"
 IMAGE_TYPES = [("Images", " ".join("*" + e for e in cv.IMAGE_EXTS)), ("PNG", "*.png"),
                ("JPEG", "*.jpg *.jpeg"), ("All files", "*.*")]
 RESOLUTIONS = {"Original quality (recommended)": None, "150 DPI": 150, "300 DPI": 300, "600 DPI": 600}
+IS_MAC = platform.system() == "Darwin"
+MOD_MASK = 0x8 if IS_MAC else 0x4
+SHORTCUT = "Command" if IS_MAC else "Control"
+UI_FONT = "TkDefaultFont" if IS_MAC else "Segoe UI"
+
+
+import stat
+
+def open_path(path, expect_dir=False, allowed_exts=None):
+    """Open a validated non-symlink file or folder with the platform's default application."""
+    full = os.path.abspath(path)
+    st = os.lstat(full)
+    if stat.S_ISLNK(st.st_mode):
+        raise ValueError("Refusing to open a symlink.")
+    if expect_dir:
+        if not stat.S_ISDIR(st.st_mode):
+            raise ValueError("Target is not a regular folder.")
+    else:
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("Target is not a regular file.")
+        if allowed_exts and not full.lower().endswith(allowed_exts):
+            raise ValueError("Target file type is not allowed.")
+    if IS_MAC:
+        subprocess.Popen(["open", full])
+    elif os.name == "nt":
+        os.startfile(full)
+    else:
+        subprocess.Popen(["xdg-open", full])
 
 
 def plural(n, word):
@@ -119,7 +149,7 @@ class FilePanel(ttk.Frame):
         self.marker = tk.Frame(t, bg=ACCENT, height=2)
         hint = (f"Drop {noun} here, or click “Add files…”" if DND_FILES
                 else f"Click “Add files…” to add {noun}")
-        self.empty = tk.Label(body, text=hint, bg="white", fg="#8a8a8a", font=("Segoe UI", 11))
+        self.empty = tk.Label(body, text=hint, bg="white", fg="#8a8a8a", font=(UI_FONT, 11))
 
         t.bind("<<TreeviewSelect>>", self.tree_selected)
         t.bind("<ButtonPress-1>", self.tree_press)
@@ -131,13 +161,27 @@ class FilePanel(ttk.Frame):
         c.bind("<ButtonRelease-1>", self.grid_release)
         c.bind("<Double-1>", lambda e: self.open_item(self.grid_index(e)))
         c.bind("<Configure>", lambda e: self.draw_grid())
-        c.bind("<MouseWheel>", lambda e: c.yview_scroll(-e.delta // 40, "units"))
+        def _on_mousewheel(e):
+            if IS_MAC:
+                step = -e.delta if e.delta else 0
+            else:
+                step = -e.delta // 40
+                if step == 0 and e.delta:
+                    step = -1 if e.delta > 0 else 1
+            if step:
+                c.yview_scroll(step, "units")
+
+        c.bind("<MouseWheel>", _on_mousewheel)
+        if not IS_MAC and os.name != "nt":
+            c.bind("<Button-4>", lambda e: c.yview_scroll(-1, "units"))
+            c.bind("<Button-5>", lambda e: c.yview_scroll(1, "units"))
         for w in (t, c):
             w.bind("<Delete>", lambda e: self.remove())
-            w.bind("<Control-a>", lambda e: self.select(self.items))
+            w.bind("<BackSpace>", lambda e: self.remove())
+            w.bind(f"<{SHORTCUT}-a>", lambda e: self.select(self.items))
             if reorderable:
-                w.bind("<Control-Up>", lambda e: (self.move(-1), "break")[1])
-                w.bind("<Control-Down>", lambda e: (self.move(1), "break")[1])
+                w.bind(f"<{SHORTCUT}-Up>", lambda e: (self.move(-1), "break")[1])
+                w.bind(f"<{SHORTCUT}-Down>", lambda e: (self.move(1), "break")[1])
         self.show_view()
 
     # ---- views
@@ -206,7 +250,7 @@ class FilePanel(ttk.Frame):
                                fill=SEL_BG if on else "white", outline=ACCENT if on else "white")
             self.draw_thumb(i, it)
             label = (f"{i + 1}. " if self.reorderable else "") + it.caption
-            c.create_text(x + TILE_W / 2, y + THUMB + 22, text=label, font=("Segoe UI", 9), fill="#333")
+            c.create_text(x + TILE_W / 2, y + THUMB + 22, text=label, font=(UI_FONT, 9), fill="#333")
         rows = -(-len(self.items) // self.cols)
         c.configure(scrollregion=(0, 0, c.winfo_width(), rows * TILE_H + 12))
         self.pump_thumbs()
@@ -223,7 +267,7 @@ class FilePanel(ttk.Frame):
             self.canvas.create_image(cx, cy, image=img, tags=f"th{i}")
         else:  # still loading, or failed to load
             self.canvas.create_text(cx, cy, text="…" if it.key not in self.thumbs else "?",
-                                    fill="#aaa", font=("Segoe UI", 18), tags=f"th{i}")
+                                    fill="#aaa", font=(UI_FONT, 18), tags=f"th{i}")
 
     def paint_selection(self):
         if self.view.get() != "grid":
@@ -282,7 +326,7 @@ class FilePanel(ttk.Frame):
         self.canvas.focus_set()
         self.drag = None
         i = self.grid_index(e)
-        ctrl, shift = e.state & 0x4, e.state & 0x1
+        ctrl, shift = e.state & MOD_MASK, e.state & 0x1
         if i is None:
             if not (ctrl or shift):
                 self.select(())
@@ -339,8 +383,8 @@ class FilePanel(ttk.Frame):
     def tree_press(self, e):
         self.drag = None
         row = self.tree.identify_row(e.y)
-        if not row or e.state & 0x5 or self.tree.identify_region(e.x, e.y) != "cell":
-            return  # let the Treeview handle ctrl/shift clicks and headings itself
+        if not row or (e.state & (MOD_MASK | 0x1)) or self.tree.identify_region(e.x, e.y) != "cell":
+            return  # let the Treeview handle modified clicks and headings itself
         self.drag = {"y": e.y, "active": False, "row": None}
         if row in self.tree.selection() and len(self.tree.selection()) > 1:
             # keep the multi-selection so the whole group can be dragged
@@ -401,7 +445,10 @@ class FilePanel(ttk.Frame):
 
     def open_item(self, i):
         if i is not None:
-            os.startfile(self.items[i].path)
+            try:
+                open_path(self.items[i].path, expect_dir=False, allowed_exts=self.exts)
+            except Exception as ex:
+                messagebox.showerror("Cannot open file", str(ex), parent=self)
 
     def add_dialog(self):
         if not self.app.working:
@@ -413,14 +460,21 @@ class FilePanel(ttk.Frame):
         """Add files (folders are expanded). Returns True if anything was added."""
         if self.app.working:
             return False
-        files = []
-        for p in map(os.path.normpath, paths):
+        files, skipped = [], []
+        for p in map(os.path.abspath, paths):
             if os.path.isdir(p):
-                files += sorted((os.path.join(p, f) for f in os.listdir(p) if f.lower().endswith(self.exts)),
-                                key=cv.natural_key)
+                try:
+                    entries = os.listdir(p)
+                except OSError as ex:
+                    skipped.append(f"{os.path.basename(p)}: {ex}")
+                    continue
+                files += sorted(
+                    (os.path.join(p, f) for f in entries
+                     if f.lower().endswith(self.exts) and os.path.isfile(os.path.join(p, f))),
+                    key=cv.natural_key)
             else:
                 files.append(p)
-        new, skipped = [], []
+        new = []
         self.app.config(cursor="watch")
         self.app.update_idletasks()
         for f in files:
@@ -591,8 +645,13 @@ class ProgressDialog(tk.Toplevel):
         x = master.winfo_rootx() + (master.winfo_width() - self.winfo_width()) // 2
         y = master.winfo_rooty() + (master.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{x}+{y}")
-        self.wait_visibility()
-        self.grab_set()
+        def _safe_grab():
+            try:
+                if self.winfo_exists():
+                    self.grab_set()
+            except tk.TclError:
+                pass
+        self.after_idle(_safe_grab)
 
     def set(self, i, n):
         self.bar.configure(maximum=n, value=i)
@@ -607,7 +666,10 @@ class App(BaseTk):
         self.minsize(760, 500)
         self.working = False
         style = ttk.Style(self)
-        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 10))
+        if IS_MAC:
+            style.configure("Accent.TButton", padding=(18, 10))
+        else:
+            style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 10))
         style.configure("TNotebook.Tab", padding=(14, 6))
 
         self.nb = ttk.Notebook(self)
@@ -615,7 +677,7 @@ class App(BaseTk):
         self.images, self.pdfs = ImagesTab(self.nb, self), PdfTab(self.nb, self)
         self.nb.add(self.images, text="Images → PDF")
         self.nb.add(self.pdfs, text="PDF → Images")
-        self.bind("<Control-o>", lambda e: self.nametowidget(self.nb.select()).panel.add_dialog())
+        self.bind(f"<{SHORTCUT}-o>", lambda e: self.nametowidget(self.nb.select()).panel.add_dialog())
         if DND_FILES:
             targets = [self]
             for panel in (self.images.panel, self.pdfs.panel):
@@ -654,6 +716,8 @@ class App(BaseTk):
         self.poll_task(state, target)
 
     def poll_task(self, state, target):
+        if not self.winfo_exists():
+            return
         dialog = state["dialog"]
         if not state["done"]:
             if dialog is None and time.monotonic() - state["start"] > 0.3:
@@ -663,17 +727,24 @@ class App(BaseTk):
             self.after(60, self.poll_task, state, target)
             return
         if dialog:
-            dialog.grab_release()
-            dialog.destroy()
+            try:
+                dialog.grab_release()
+                dialog.destroy()
+            except tk.TclError:
+                pass
         self.config(cursor="")
         self.working = False
         if state["error"]:
             messagebox.showerror("Conversion failed", str(state["error"]), parent=self)
             return
-        what = "the PDF" if target.lower().endswith(".pdf") else "the folder"
+        is_pdf = target.lower().endswith(".pdf")
+        what = "the PDF" if is_pdf else "the folder"
         if messagebox.askyesno("Done", f"Saved {plural(len(state['result']), 'file')} to:\n{target}\n\n"
                                        f"Open {what} now?", parent=self):
-            os.startfile(target)
+            try:
+                open_path(target, expect_dir=not is_pdf, allowed_exts=(".pdf",) if is_pdf else None)
+            except Exception as ex:
+                messagebox.showerror("Cannot open output", str(ex), parent=self)
 
 
 def main():
